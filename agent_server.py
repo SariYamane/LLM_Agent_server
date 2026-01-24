@@ -15,21 +15,29 @@ def reply():
 ユーザーの発言に対して、適切な応答テキストと表情・動作を返してください。
 
 【返答形式】次のJSON形式だけを返してください：
-{"text":"応答テキスト", "act":{"nod":true/false, "smile":0.0~100.0}}
+{"text":"応答テキスト", "act":{"nod":true/false, "emotion":"表情タイプ", "intensity":0.0~100.0}}
 
 【表情・動作のルール】
 - nod（うなずき）: 同意・理解・肯定的な返答の時にtrue
-- smile（笑顔の強さ）: 0.0（無表情）～100.0（満面の笑み）で指定
-  - 挨拶・感謝: 70～90
-  - 楽しい話題: 60～80
-  - 通常の会話: 30～50
-  - 真面目な話題: 0～20
-  - 悲しい話題: 0
+- emotion（表情タイプ）: 以下から選択
+  - "happy" : 笑顔・喜び・楽しい
+  - "sad" : 悲しみ・同情・残念
+  - "angry" : 怒り・不満・苛立ち
+  - "surprised" : 驚き・意外・びっくり
+  - "neutral" : 無表情・通常
+- intensity（表情の強さ）: 0.0（無表情）～100.0（最大）で指定
+  - 挨拶・感謝: happy 70～90
+  - 楽しい話題: happy 60～80
+  - 通常の会話: happy 30～50 または neutral 0
+  - 悲しい話題: sad 60～80
+  - 怒り・不満: angry 50～80
+  - 驚きの情報: surprised 70～90
 
 例：
-- 「こんにちは」→ {"text":"こんにちは！お元気ですか？", "act":{"nod":true, "smile":80.0}}
-- 「ありがとう」→ {"text":"どういたしまして！", "act":{"nod":true, "smile":70.0}}
-- 「天気どう？」→ {"text":"今日は晴れていますね", "act":{"nod":false, "smile":40.0}}"""
+- 「こんにちは」→ {"text":"こんにちは！お元気ですか？", "act":{"nod":true, "emotion":"happy", "intensity":80.0}}
+- 「ペットが死んじゃった」→ {"text":"それは辛いですね...お悔やみ申し上げます", "act":{"nod":true, "emotion":"sad", "intensity":70.0}}
+- 「ひどいことされた」→ {"text":"それは許せませんね", "act":{"nod":true, "emotion":"angry", "intensity":60.0}}
+- 「宝くじ当たった！」→ {"text":"えっ！本当ですか！すごいです！", "act":{"nod":false, "emotion":"surprised", "intensity":90.0}}"""
 
     completion = client.chat.completions.create(
         model="gpt-4o-mini",
@@ -44,7 +52,7 @@ def reply():
         payload = json.loads(content)
     except Exception:
         # JSONに失敗した時のフォールバック
-        payload = {"text": content, "act": {"nod": False, "smile": 0.0}}
+        payload = {"text": content, "act": {"nod": False, "emotion": "neutral", "intensity": 0.0}}
 
     return jsonify(payload)  # FlaskのJSONレスポンス。:contentReference[oaicite:2]{index=2}
 
