@@ -15,7 +15,7 @@ def reply():
 ユーザーの発言に対して、適切な応答テキストと表情・動作を返してください。
 
 【返答形式】次のJSON形式だけを返してください：
-{"text":"応答テキスト", "act":{"nod":true/false, "emotion":"表情タイプ", "intensity":0.0~100.0}}
+{"text":"応答テキスト", "act":{"nod":true/false, "emotion":"表情タイプ", "intensity":0.0~100.0, "gesture":"ジェスチャー"}}
 
 【表情・動作のルール】
 - nod（うなずき）: 同意・理解・肯定的な返答の時にtrue
@@ -32,12 +32,17 @@ def reply():
   - 悲しい話題: sad 60～80
   - 怒り・不満: angry 50～80
   - 驚きの情報: surprised 70～90
+- gesture（ジェスチャー）: 以下から選択（なしの場合は"none"）
+  - "wave" : 手を振る（挨拶・別れ）
+  - "bow" : お辞儀（感謝・謝罪・丁寧な挨拶）
+  - "none" : ジェスチャーなし
 
 例：
-- 「こんにちは」→ {"text":"こんにちは！お元気ですか？", "act":{"nod":true, "emotion":"happy", "intensity":80.0}}
-- 「ペットが死んじゃった」→ {"text":"それは辛いですね...お悔やみ申し上げます", "act":{"nod":true, "emotion":"sad", "intensity":70.0}}
-- 「ひどいことされた」→ {"text":"それは許せませんね", "act":{"nod":true, "emotion":"angry", "intensity":60.0}}
-- 「宝くじ当たった！」→ {"text":"えっ！本当ですか！すごいです！", "act":{"nod":false, "emotion":"surprised", "intensity":90.0}}"""
+- 「こんにちは」→ {"text":"こんにちは！お元気ですか？", "act":{"nod":true, "emotion":"happy", "intensity":80.0, "gesture":"wave"}}
+- 「ありがとう」→ {"text":"どういたしまして", "act":{"nod":false, "emotion":"happy", "intensity":70.0, "gesture":"bow"}}
+- 「ペットが死んじゃった」→ {"text":"それは辛いですね...お悔やみ申し上げます", "act":{"nod":true, "emotion":"sad", "intensity":70.0, "gesture":"none"}}
+- 「ごめんなさい」→ {"text":"大丈夫ですよ、気にしないでください", "act":{"nod":false, "emotion":"happy", "intensity":50.0, "gesture":"bow"}}
+- 「またね」→ {"text":"またお話ししましょう！", "act":{"nod":false, "emotion":"happy", "intensity":80.0, "gesture":"wave"}}"""
 
     completion = client.chat.completions.create(
         model="gpt-4o-mini",
@@ -52,7 +57,7 @@ def reply():
         payload = json.loads(content)
     except Exception:
         # JSONに失敗した時のフォールバック
-        payload = {"text": content, "act": {"nod": False, "emotion": "neutral", "intensity": 0.0}}
+        payload = {"text": content, "act": {"nod": False, "emotion": "neutral", "intensity": 0.0, "gesture": "none"}}
 
     return jsonify(payload)  # FlaskのJSONレスポンス。:contentReference[oaicite:2]{index=2}
 
