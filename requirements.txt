@@ -1,2 +1,6 @@
 flask
-openai
+google-generativeai
+sentence-transformers
+FlagEmbedding
+torch
+numpy

@@ -1,66 +1,156 @@
 from flask import Flask, request, jsonify
-from openai import OpenAI
-import os, json
+import google.generativeai as genai
+import os, json, logging
+
+from config import GEMINI_API_KEY, GEMINI_MODEL, MAX_CONVERSATION_HISTORY
+from prompts.templates import build_response_prompt
+from session.manager import get_history, append_turn
+from memory.storage import (
+    load_profile, save_profile, ensure_user_dir, list_users, user_exists,
+)
+from memory.profile import update_profile
+from memory.event import extract_and_store_events
+from memory.search import search_memories
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))  # 環境変数から
+genai.configure(api_key=GEMINI_API_KEY)
+
+FALLBACK_ACT = {"nod": False, "emotion": "neutral", "intensity": 0.0, "gesture": "none"}
+
+
+def _parse_response(text: str) -> dict:
+    """Parse Gemini's JSON response, with fallback."""
+    clean = text.strip()
+    if clean.startswith("```"):
+        clean = clean.split("\n", 1)[1] if "\n" in clean else clean[3:]
+    if clean.endswith("```"):
+        clean = clean[:-3]
+    clean = clean.strip()
+    try:
+        return json.loads(clean)
+    except Exception:
+        return {"text": text, "act": FALLBACK_ACT}
+
 
 @app.post("/reply")
 def reply():
     data = request.get_json(silent=True) or {}
     user_text = data.get("text", "")
+    user_id = data.get("user_id", "default_user")
+    session_id = data.get("session_id", "default_session")
 
-    # ① Chat Completions（安定運用）: JSONだけ返すように指示
-    system_prompt = """あなたは親しみやすい会話AIアバターです。
-ユーザーの発言に対して、適切な応答テキストと表情・動作を返してください。
+    ensure_user_dir(user_id)
 
-【返答形式】次のJSON形式だけを返してください：
-{"text":"応答テキスト", "act":{"nod":true/false, "emotion":"表情タイプ", "intensity":0.0~100.0, "gesture":"ジェスチャー"}}
+    # 1. Load conversation history
+    history = get_history(user_id, session_id)
 
-【表情・動作のルール】
-- nod（うなずき）: 同意・理解・肯定的な返答の時にtrue
-- emotion（表情タイプ）: 以下から選択
-  - "happy" : 笑顔・喜び・楽しい
-  - "sad" : 悲しみ・同情・残念
-  - "angry" : 怒り・不満・苛立ち
-  - "surprised" : 驚き・意外・びっくり
-  - "neutral" : 無表情・通常
-- intensity（表情の強さ）: 0.0（無表情）～100.0（最大）で指定
-  - 挨拶・感謝: happy 70～90
-  - 楽しい話題: happy 60～80
-  - 通常の会話: happy 30～50 または neutral 0
-  - 悲しい話題: sad 60～80
-  - 怒り・不満: angry 50～80
-  - 驚きの情報: surprised 70～90
-- gesture（ジェスチャー）: 以下から選択（なしの場合は"none"）
-  - "wave" : 手を振る（挨拶・別れ）
-  - "bow" : お辞儀（感謝・謝罪・丁寧な挨拶）
-  - "none" : ジェスチャーなし
+    # 2. Load user profile
+    profile = load_profile(user_id)
 
-例：
-- 「こんにちは」→ {"text":"こんにちは！お元気ですか？", "act":{"nod":true, "emotion":"happy", "intensity":80.0, "gesture":"wave"}}
-- 「ありがとう」→ {"text":"どういたしまして", "act":{"nod":false, "emotion":"happy", "intensity":70.0, "gesture":"bow"}}
-- 「ペットが死んじゃった」→ {"text":"それは辛いですね...お悔やみ申し上げます", "act":{"nod":true, "emotion":"sad", "intensity":70.0, "gesture":"none"}}
-- 「ごめんなさい」→ {"text":"大丈夫ですよ、気にしないでください", "act":{"nod":false, "emotion":"happy", "intensity":50.0, "gesture":"bow"}}
-- 「またね」→ {"text":"またお話ししましょう！", "act":{"nod":false, "emotion":"happy", "intensity":80.0, "gesture":"wave"}}"""
+    # 3. Search memories (RAG)
+    retrieved_events = search_memories(user_id, user_text)
 
-    completion = client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
-            {"role":"system","content": system_prompt},
-            {"role":"user","content": user_text}
-        ]
-    )  # Chat Completionsの公式リファレンス。:contentReference[oaicite:1]{index=1}
+    # 4. Build augmented prompt
+    system_prompt = build_response_prompt(profile, retrieved_events)
+    messages = [{"role": "user", "parts": [system_prompt + "\n\n以上がシステム指示です。"]}]
+    # Add recent conversation history
+    for turn in history[-MAX_CONVERSATION_HISTORY:]:
+        role = "user" if turn["role"] == "user" else "model"
+        messages.append({"role": role, "parts": [turn["content"]]})
+    # Add current user message
+    messages.append({"role": "user", "parts": [user_text]})
 
-    content = completion.choices[0].message.content
+    # 5. Generate response via Gemini
     try:
-        payload = json.loads(content)
-    except Exception:
-        # JSONに失敗した時のフォールバック
-        payload = {"text": content, "act": {"nod": False, "emotion": "neutral", "intensity": 0.0, "gesture": "none"}}
+        model = genai.GenerativeModel(GEMINI_MODEL)
+        response = model.generate_content(messages)
+        raw_text = response.text
+    except Exception as e:
+        logger.error("Gemini generation failed: %s", e)
+        raw_text = '{"text":"すみません、うまく応答できませんでした。","act":{"nod":false,"emotion":"sad","intensity":50.0,"gesture":"bow"}}'
 
-    return jsonify(payload)  # FlaskのJSONレスポンス。:contentReference[oaicite:2]{index=2}
+    payload = _parse_response(raw_text)
+
+    # 6. Save conversation turn
+    assistant_text = payload.get("text", raw_text)
+    append_turn(user_id, session_id, user_text, assistant_text)
+
+    # 7. Post-turn memory updates
+    session_idx = len(history) // 2  # approximate turn count
+
+    try:
+        updated_profile = update_profile(profile, user_text, assistant_text)
+        save_profile(user_id, updated_profile)
+    except Exception as e:
+        logger.warning("Profile update failed: %s", e)
+
+    try:
+        extract_and_store_events(user_id, user_text, session_idx)
+    except Exception as e:
+        logger.warning("Event extraction failed: %s", e)
+
+    return jsonify(payload)
+
+
+# --- User management endpoints ---
+
+@app.get("/users")
+def get_users():
+    """登録済みユーザー一覧を返す（ログイン画面用）。"""
+    return jsonify({"users": list_users()})
+
+
+@app.post("/users")
+def create_user():
+    """新規ユーザーを作成する。"""
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id", "").strip()
+    name = data.get("name", "").strip()
+
+    if not user_id:
+        return jsonify({"error": "user_id is required"}), 400
+    if user_exists(user_id):
+        return jsonify({"error": "user already exists"}), 409
+
+    ensure_user_dir(user_id)
+
+    # 名前があればプロファイルに初期登録
+    if name:
+        profile = load_profile(user_id)
+        profile["demographic_data"].append(f"Name: {name}")
+        save_profile(user_id, profile)
+
+    return jsonify({"user_id": user_id, "created": True}), 201
+
+
+@app.get("/users/<user_id>/sessions")
+def get_user_sessions(user_id):
+    """ユーザーのセッション一覧を返す。"""
+    import os
+    from memory.storage import _session_dir
+    sdir = _session_dir(user_id)
+    if not os.path.isdir(sdir):
+        return jsonify({"sessions": []})
+    sessions = [f.replace(".json", "") for f in os.listdir(sdir) if f.endswith(".json")]
+    return jsonify({"sessions": sessions})
+
+
+# --- Debug endpoints ---
+
+@app.get("/profile/<user_id>")
+def get_profile(user_id):
+    return jsonify(load_profile(user_id))
+
+
+@app.get("/events/<user_id>")
+def get_events(user_id):
+    from memory.storage import load_events
+    return jsonify(load_events(user_id))
+
 
 if __name__ == "__main__":
-    # 開発用。実運用はwaitress等のWSGIサーバで。:contentReference[oaicite:3]{index=3}
+    # 開発用。実運用はwaitress等のWSGIサーバで。
     app.run(host="127.0.0.1", port=8000, debug=False)
