@@ -1,6 +1,6 @@
 from flask import Flask, request, jsonify
 import google.generativeai as genai
-import os, json, logging
+import os, json, logging, threading
 
 from config import GEMINI_API_KEY, GEMINI_MODEL, MAX_CONVERSATION_HISTORY
 from prompts.templates import build_response_prompt
@@ -78,21 +78,48 @@ def reply():
     assistant_text = payload.get("text", raw_text)
     append_turn(user_id, session_id, user_text, assistant_text)
 
-    # 7. Post-turn memory updates
-    session_idx = len(history) // 2  # approximate turn count
-
+    # 7. Post-turn: profile update only (event extraction is done at logout)
     try:
         updated_profile = update_profile(profile, user_text, assistant_text)
         save_profile(user_id, updated_profile)
     except Exception as e:
         logger.warning("Profile update failed: %s", e)
 
-    try:
-        extract_and_store_events(user_id, user_text, session_idx)
-    except Exception as e:
-        logger.warning("Event extraction failed: %s", e)
-
     return jsonify(payload)
+
+
+def _background_logout_tasks(user_id: str, session_id: str, history: list):
+    """ログアウト後のイベント抽出・埋め込みをバックグラウンドで実行する。"""
+    try:
+        new_events = extract_and_store_events(user_id, history, 0)
+        logger.info("Background event extraction: %d events for %s/%s",
+                     len(new_events), user_id, session_id)
+    except Exception as e:
+        logger.error("Background event extraction failed: %s", e)
+
+
+@app.post("/logout")
+def logout():
+    """セッション終了時にイベント抽出+埋め込みをバックグラウンドで開始し、即座に応答する。"""
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id", "")
+    session_id = data.get("session_id", "")
+
+    if not user_id or not session_id:
+        return jsonify({"error": "user_id and session_id are required"}), 400
+
+    history = get_history(user_id, session_id)
+    if not history:
+        return jsonify({"status": "ok", "background": False})
+
+    thread = threading.Thread(
+        target=_background_logout_tasks,
+        args=(user_id, session_id, history),
+        daemon=True,
+    )
+    thread.start()
+
+    return jsonify({"status": "ok", "background": True})
 
 
 # --- User management endpoints ---
@@ -134,7 +161,11 @@ def get_user_sessions(user_id):
     sdir = _session_dir(user_id)
     if not os.path.isdir(sdir):
         return jsonify({"sessions": []})
-    sessions = [f.replace(".json", "") for f in os.listdir(sdir) if f.endswith(".json")]
+    prefix = f"{user_id}_"
+    sessions = [
+        f.replace(".json", "").removeprefix(prefix)
+        for f in os.listdir(sdir) if f.endswith(".json")
+    ]
     return jsonify({"sessions": sessions})
 
 

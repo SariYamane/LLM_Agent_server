@@ -2,11 +2,13 @@ import os
 
 # --- LLM ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = "gemini-2.0-flash"
+GEMINI_MODEL = "gemini-2.5-flash"                   # 応答生成用
+GEMINI_MODEL_LITE = "gemini-2.5-flash-lite"          # イベント抽出・プロファイル更新用
 
 # --- Embedding / Reranker ---
-STELLA_MODEL = "dunzhang/stella_en_400M_v5"
-RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
+MODELS_DIR = os.path.join(os.path.dirname(__file__), "models")
+STELLA_MODEL = os.path.join(MODELS_DIR, "stella_en_400M_v5")
+RERANKER_MODEL = os.path.join(MODELS_DIR, "bge-reranker-v2-m3")
 
 # --- Retrieval ---
 RETRIEVAL_TOP_K = 50   # 一次検索候補数

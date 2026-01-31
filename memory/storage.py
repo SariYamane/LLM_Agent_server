@@ -110,7 +110,7 @@ def save_embeddings(user_id: str, embeddings: np.ndarray) -> None:
 # ---------- Session ----------
 
 def load_session(user_id: str, session_id: str) -> dict:
-    path = os.path.join(_session_dir(user_id), f"{session_id}.json")
+    path = os.path.join(_session_dir(user_id), f"{user_id}_{session_id}.json")
     if not os.path.exists(path):
         return {
             "session_id": session_id,
@@ -123,5 +123,5 @@ def load_session(user_id: str, session_id: str) -> dict:
 
 def save_session(user_id: str, session_id: str, session_data: dict) -> None:
     ensure_user_dir(user_id)
-    path = os.path.join(_session_dir(user_id), f"{session_id}.json")
+    path = os.path.join(_session_dir(user_id), f"{user_id}_{session_id}.json")
     _atomic_write_json(path, session_data)

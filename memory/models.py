@@ -26,6 +26,7 @@ def get_embedding_model() -> SentenceTransformer:
                 _embedding_model = SentenceTransformer(
                     STELLA_MODEL,
                     trust_remote_code=True,
+                    local_files_only=True,
                     device="cuda" if torch.cuda.is_available() else "cpu",
                     config_kwargs={
                         "use_memory_efficient_attention": False,

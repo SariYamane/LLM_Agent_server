@@ -1,7 +1,6 @@
-"""LLM prompt templates for response generation, profile extraction, and event extraction."""
+"""LLM prompt templates for response generation."""
 
 import json
-from datetime import date
 
 
 # =====================================================================
@@ -81,86 +80,3 @@ def build_response_prompt(profile: dict, retrieved_events: list[dict]) -> str:
 
     return prompt
 
-
-# =====================================================================
-# Profile update prompt (English - structured JSON output)
-# =====================================================================
-
-PROFILE_UPDATE_PROMPT = """You are a user-profile extraction assistant.
-Given the current user profile and the latest conversation turn, update the profile with any NEW information revealed by the user.
-
-Rules:
-- Only add information explicitly stated or strongly implied by the USER (not the assistant).
-- Never remove existing information. Only add new facts or refine existing ones.
-- Each category value is a list of short factual strings.
-- If no new information is found for a category, keep it unchanged.
-- Do NOT include events or temporary states (e.g., "went hiking today"). Only include persistent traits.
-- Return ONLY valid JSON with these exact keys: {categories}
-
-Current profile:
-{current_profile}
-
-User said: {user_utterance}
-Assistant said: {assistant_response}
-
-Return the updated profile as JSON:"""
-
-
-def build_profile_update_prompt(current_profile: dict,
-                                 user_utterance: str,
-                                 assistant_response: str) -> str:
-    from config import PROFILE_CATEGORIES
-    return PROFILE_UPDATE_PROMPT.format(
-        categories=", ".join(PROFILE_CATEGORIES),
-        current_profile=json.dumps(current_profile, ensure_ascii=False, indent=2),
-        user_utterance=user_utterance,
-        assistant_response=assistant_response,
-    )
-
-
-# =====================================================================
-# Event extraction prompt (English - structured JSON output)
-# =====================================================================
-
-EVENT_EXTRACTION_PROMPT = """You are an event extraction assistant.
-Extract discrete events from the user's utterance. Each event represents a single specific action, fact, or experience.
-
-Rules:
-- Split multi-topic utterances into separate events.
-- Resolve relative time expressions ("yesterday", "last week", "3 days ago") to absolute dates (YYYY-MM-DD) based on the current date: {current_date}.
-- If a specific date cannot be determined, use the best approximation or "unknown".
-- Write search_text in English, third person (e.g., "User went hiking on 2024-11-14").
-- Keep original_text as the exact fragment from the user's utterance.
-- profile_categories should match one or more of: {categories}
-- Only extract events if the user mentions concrete actions, experiences, or facts. If the utterance is just a greeting or generic chat, return an empty list.
-
-Current date: {current_date}
-Session index: {session_idx}
-
-User said: {user_utterance}
-
-Return a JSON array of events. Each event:
-{{
-  "status": "completed" | "ongoing" | "planned",
-  "time_window": {{
-    "start": "YYYY-MM-DD or unknown",
-    "end": "YYYY-MM-DD or unknown",
-    "original_expression": "the original time phrase or empty"
-  }},
-  "profile_categories": ["category_name"],
-  "original_text": "exact user utterance fragment",
-  "search_text": "User did X on YYYY-MM-DD."
-}}
-
-Return ONLY the JSON array (no markdown, no explanation). If no events found, return []:"""
-
-
-def build_event_extraction_prompt(user_utterance: str,
-                                   session_idx: int) -> str:
-    from config import PROFILE_CATEGORIES
-    return EVENT_EXTRACTION_PROMPT.format(
-        current_date=date.today().isoformat(),
-        session_idx=session_idx,
-        categories=", ".join(PROFILE_CATEGORIES),
-        user_utterance=user_utterance,
-    )
