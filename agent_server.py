@@ -1,6 +1,6 @@
 from flask import Flask, request, jsonify
 import google.generativeai as genai
-import os, json, logging, threading
+import os, json, logging, threading, time
 
 from config import GEMINI_API_KEY, GEMINI_MODEL, MAX_CONVERSATION_HISTORY
 from prompts.templates import build_response_prompt
@@ -88,8 +88,13 @@ def reply():
     return jsonify(payload)
 
 
+GPU_COOLDOWN_SEC = 10
+
+
 def _background_logout_tasks(user_id: str, session_id: str, history: list):
     """ログアウト後のイベント抽出・埋め込みをバックグラウンドで実行する。"""
+    # Unity が GPU を解放するまで待機し、TDR (GPU Timeout) を回避する
+    time.sleep(GPU_COOLDOWN_SEC)
     try:
         new_events = extract_and_store_events(user_id, history, 0)
         logger.info("Background event extraction: %d events for %s/%s",

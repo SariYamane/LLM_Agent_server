@@ -4,3 +4,4 @@ sentence-transformers
 FlagEmbedding
 torch
 numpy
+transformers>=4.46,<5

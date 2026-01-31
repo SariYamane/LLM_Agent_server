@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from datetime import date
 
 import numpy as np
@@ -139,20 +140,20 @@ def extract_and_store_events(user_id: str,
     existing.extend(new_events)
     save_events(user_id, existing)
 
-    # Embed the new events' search_text
+    # Embed the new events' search_text（別プロセスで実行し CUDA コンテキスト破損を回避）
     try:
-        from memory.models import encode_texts
-        search_texts = [ev.get("search_text", "") for ev in new_events]
-        new_embs = encode_texts(search_texts)
-
-        old_embs = load_embeddings(user_id)
-        if old_embs is not None:
-            combined = np.vstack([old_embs, new_embs])
-        else:
-            combined = new_embs
-        save_embeddings(user_id, combined)
-
+        import subprocess, sys
+        project_root = os.path.dirname(os.path.dirname(__file__))
+        log_path = os.path.join(project_root, "data", "embed_worker.log")
+        log_file = open(log_path, "a", encoding="utf-8")
+        subprocess.Popen(
+            [sys.executable, "-m", "memory.embed_worker", user_id],
+            cwd=project_root,
+            stdout=log_file,
+            stderr=log_file,
+        )
+        logger.info("Embedding worker launched for user %s (log: %s)", user_id, log_path)
     except Exception as e:
-        logger.warning("Event embedding failed (RAG search may be incomplete): %s", e)
+        logger.warning("Failed to launch embedding worker: %s", e)
 
     return new_events
